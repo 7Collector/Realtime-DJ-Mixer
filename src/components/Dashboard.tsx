@@ -1,18 +1,14 @@
-import React from 'react';
-import { MixerState, DeckState } from '../types';
+import { MixerState } from '../types';
 import { Volume2, Headphones, Radio, ShieldCheck, Activity } from 'lucide-react';
 
 interface DashboardProps {
   mixerState: MixerState | null;
-  deckAState: DeckState | null;
-  deckBState: DeckState | null;
   masterDevice: string;
   cueDevice: string;
 }
 
-export function Dashboard({ mixerState, deckAState, deckBState, masterDevice, cueDevice }: DashboardProps) {
+export function Dashboard({ mixerState, masterDevice, cueDevice }: DashboardProps) {
   const crossfader = mixerState?.crossfader !== undefined ? mixerState.crossfader : 0.5;
-  const masterVolume = mixerState?.master_volume !== undefined ? mixerState.master_volume : 0.8;
   const isRecording = mixerState?.recording || false;
 
   // Calculate split percentage

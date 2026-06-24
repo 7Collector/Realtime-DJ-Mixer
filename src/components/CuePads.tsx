@@ -1,4 +1,4 @@
-import React from 'react';
+import { MouseEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { X } from 'lucide-react';
 import { Track } from '../types';
@@ -6,16 +6,15 @@ import { Track } from '../types';
 interface CuePadsProps {
   deckId: 'a' | 'b';
   track: Track | null;
-  positionSecs: number;
 }
 
-export function CuePads({ deckId, track, positionSecs }: CuePadsProps) {
+export function CuePads({ deckId, track }: CuePadsProps) {
   // We support 4 hot cue points
   const cueIndices = [0, 1, 2, 3];
   
   // Safe helper to extract cue point timestamp
   const getCueTime = (idx: number): number | null => {
-    if (!track || !track.cue_points || idx >= track.cue_points.len || track.cue_points[idx] === 0.0) {
+    if (!track || !track.cue_points || idx >= track.cue_points.length || track.cue_points[idx] === 0.0) {
       // In Rust, we resize the vec, and unset cues default to 0.0
       // In JS, check if index exists and is greater than 0
       const t = track?.cue_points?.[idx];
@@ -40,7 +39,7 @@ export function CuePads({ deckId, track, positionSecs }: CuePadsProps) {
     }
   };
 
-  const handleClearCue = async (e: React.MouseEvent, idx: number) => {
+  const handleClearCue = async (e: MouseEvent, idx: number) => {
     e.stopPropagation(); // Prevent trigger jump seek
     if (!track) return;
     try {

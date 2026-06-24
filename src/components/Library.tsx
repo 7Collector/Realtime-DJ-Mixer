@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { Library as LibraryType, Track, Playlist } from '../types';
-import { Music, FolderPlus, Play, Plus, Search, Folder, Disc, AlertCircle } from 'lucide-react';
+import { Library as LibraryType } from '../types';
+import { Music, FolderPlus, Plus, Search, Folder, Disc, AlertCircle } from 'lucide-react';
 
 interface LibraryProps {
   currentTrackAId: string | null;

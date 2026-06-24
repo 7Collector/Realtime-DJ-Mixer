@@ -1,4 +1,4 @@
-import React, { useRef, useEffect, useState } from 'react';
+import { useRef, useEffect, useState, MouseEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Track } from '../types';
 
@@ -21,9 +21,11 @@ export function Waveform({ deckId, track, positionSecs, durationSecs, onSeek }: 
       return;
     }
 
+    const peaksPath = track.waveform_peaks_path;
+
     async function loadPeaks() {
       try {
-        const data = await invoke<number[]>('get_waveform_peaks', { peaksPath: track.waveform_peaks_path });
+        const data = await invoke<number[]>('get_waveform_peaks', { peaksPath });
         setPeaks(data);
       } catch (err) {
         console.error("Failed to load waveform peaks:", err);
@@ -112,11 +114,6 @@ export function Waveform({ deckId, track, positionSecs, durationSecs, onSeek }: 
       ctx.fillRect(x, y, barWidth, barHeight);
     }
 
-    // Draw active loop region if any
-    const activeLoop = track.loop_regions?.find(() => true); // We can just draw active loops or look for loop markers
-    // Wait, the active loop state comes from DeckState, which is managed in AppState. We can also check if the track has loops.
-    // Let's just draw cue points.
-    
     // Draw cue points
     if (track.cue_points) {
       track.cue_points.forEach((cueSecs, index) => {
@@ -181,12 +178,12 @@ export function Waveform({ deckId, track, positionSecs, durationSecs, onSeek }: 
     onSeek(percentage * durationSecs);
   };
 
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handleMouseDown = (e: MouseEvent<HTMLCanvasElement>) => {
     isDragging.current = true;
     handleInteraction(e.clientX);
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const handleMouseMove = (e: MouseEvent<HTMLCanvasElement>) => {
     if (isDragging.current) {
       handleInteraction(e.clientX);
     }

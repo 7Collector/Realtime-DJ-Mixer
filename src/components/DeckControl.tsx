@@ -1,4 +1,3 @@
-import React from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { Play, Pause, RotateCw, Trash2 } from 'lucide-react';
 import { Track, DeckState } from '../types';
@@ -70,14 +69,7 @@ export function DeckControl({ deckId, deckState, loadedTrack }: DeckControlProps
     }
   };
 
-  const formatTime = (secs: number): string => {
-    const m = Math.floor(secs / 60);
-    const s = Math.floor(secs % 60);
-    return `${m}:${s.toString().padStart(2, '0')}`;
-  };
-
   const isLoopActive = deckState?.active_loop !== null && deckState?.active_loop !== undefined;
-  const themeColor = deckId === 'a' ? 'cyan' : 'rose';
 
   return (
     <div className={`glass-panel rounded-2xl p-5 flex flex-col gap-4 flex-1 transition duration-300 ${
@@ -185,7 +177,6 @@ export function DeckControl({ deckId, deckState, loadedTrack }: DeckControlProps
           <CuePads
             deckId={deckId}
             track={loadedTrack}
-            positionSecs={positionSecs}
           />
         </div>
 

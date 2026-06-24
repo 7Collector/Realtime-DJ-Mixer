@@ -32,6 +32,8 @@ export interface MixerState {
   master_volume: number;
   cue_source_deck: "a" | "b";
   recording: boolean;
+  master_device_id: string;
+  cue_device_id: string;
 }
 
 export interface Playlist {

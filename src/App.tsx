@@ -1,19 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { useEngineEvents } from './hooks/useEngineEvents';
-import { Library as LibraryType, DeviceInfo } from './types';
+import { Library as LibraryType } from './types';
 import { DeckControl } from './components/DeckControl';
 import { MixerPanel } from './components/MixerPanel';
 import { Library } from './components/Library';
 import { DeviceSelector } from './components/DeviceSelector';
 import { Dashboard } from './components/Dashboard';
-import { Disc, Layers } from 'lucide-react';
+import { Layers } from 'lucide-react';
 
 export default function App() {
   const playbackState = useEngineEvents();
   const [library, setLibrary] = useState<LibraryType>({ tracks: [], playlists: [] });
-  const [masterDevice, setMasterDevice] = useState('Default Audio Output');
-  const [cueDevice, setCueDevice] = useState('Default Headphone Output');
 
   const fetchLibrary = async () => {
     try {
@@ -22,15 +20,6 @@ export default function App() {
     } catch (err) {
       console.error("Failed to load library:", err);
     }
-  };
-
-  const fetchDeviceSettings = async () => {
-    // In Rust, we store device names in Mutexes, but we can query them or let the dashboard get it.
-    // Let's list and see if we can find matches or we can expose a command.
-    // For simplicity, we can fetch the active audio devices or we can call tauri commands.
-    // Since AppState contains master_device_id and cue_device_id, let's look them up.
-    // We can also just display what is in the playbackState if we want, or do a simple list look up.
-    // Let's let the state provide the exact device IDs.
   };
 
   useEffect(() => {
@@ -71,10 +60,8 @@ export default function App() {
         {/* Dashboard Status Telemetry Bar */}
         <Dashboard
           mixerState={mixerState}
-          deckAState={deckAState}
-          deckBState={deckBState}
-          masterDevice={masterDevice}
-          cueDevice={cueDevice}
+          masterDevice={playbackState?.mixer.master_device_id || "Default Audio Output"}
+          cueDevice={playbackState?.mixer.cue_device_id || "Default Headphone Output"}
         />
       </header>
 
