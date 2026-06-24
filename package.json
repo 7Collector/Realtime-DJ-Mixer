@@ -1,0 +1,15 @@
+{
+  "name": "realtime-dj-mixer",
+  "version": "1.0.0",
+  "description": "Professional DJ Mixer Web Application",
+  "main": "index.html",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
