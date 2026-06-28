@@ -64,6 +64,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "antigravity-dj-mixer"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "crossbeam-channel",
+ "hound",
+ "lofty",
+ "rfd",
+ "rtrb",
+ "rubato",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "symphonia",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-opener",
+ "uuid",
+]
+
+[[package]]
 name = "anyhow"
 version = "1.0.102"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4096,27 +4117,6 @@ dependencies = [
  "webview2-com",
  "window-vibrancy",
  "windows 0.61.3",
-]
-
-[[package]]
-name = "tauri-app"
-version = "0.1.0"
-dependencies = [
- "cpal",
- "crossbeam-channel",
- "hound",
- "lofty",
- "rfd",
- "rtrb",
- "rubato",
- "rustfft",
- "serde",
- "serde_json",
- "symphonia",
- "tauri",
- "tauri-build",
- "tauri-plugin-opener",
- "uuid",
 ]
 
 [[package]]

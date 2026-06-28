@@ -71,7 +71,7 @@ export function MixerPanel({ deckAState, deckBState, mixerState }: MixerPanelPro
         await invoke('stop_recording');
       } else {
         const timestamp = Date.now();
-        const outputPath = `/home/rakshit/Development/Realtime-DJ-Mixer/mix_recording_${timestamp}.wav`;
+        const outputPath = `mix_recording_${timestamp}.wav`;
         await invoke('start_recording', { outputPath });
       }
     } catch (err) {

@@ -9,11 +9,20 @@ use crate::bpm::estimate_bpm;
 use crate::waveform::generate_peaks;
 
 pub fn get_library_path() -> String {
-    "/home/rakshit/Development/Realtime-DJ-Mixer/library.json".to_string()
+    // Resolve from the app's current working directory (project root in dev, configurable in prod)
+    std::env::current_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+        .join("library.json")
+        .to_string_lossy()
+        .to_string()
 }
 
 pub fn get_peaks_dir() -> String {
-    "/home/rakshit/Development/Realtime-DJ-Mixer/.peaks".to_string()
+    std::env::current_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+        .join(".peaks")
+        .to_string_lossy()
+        .to_string()
 }
 
 pub fn load_library() -> Library {
