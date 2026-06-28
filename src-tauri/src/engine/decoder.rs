@@ -10,7 +10,6 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 use rubato::{Resampler, FftFixedInOut};
 
-use crate::models::{Track, LoopRegion};
 use crate::state::{DeckAtomics, DecoderCommand};
 use crate::engine::ring::Producer;
 
@@ -32,11 +31,17 @@ pub fn run_decoder_thread(
     let mut fifo_l: VecDeque<f32> = VecDeque::with_capacity(32768);
     let mut fifo_r: VecDeque<f32> = VecDeque::with_capacity(32768);
 
+    // Base chunk size for decoding (how many frames we request per decode packet)
     let chunk_size = 1024;
+    // Actual chunk size the resampler needs per process() call — set after construction
+    let mut resampler_chunk_size: usize = chunk_size;
 
     println!("[Decoder {}] Thread started", deck_id);
 
     loop {
+        // Track if any work was done this iteration — used to decide whether to sleep
+        let mut did_work = false;
+
         // 1. Get command
         let mut command = cmd_receiver.try_recv().ok();
         
@@ -46,6 +51,7 @@ pub fn run_decoder_thread(
         }
 
         if let Some(cmd) = command {
+            did_work = true;
             match cmd {
                 DecoderCommand::Load(track) => {
                     println!("[Decoder {}] Loading track: {}", deck_id, track.path);
@@ -87,6 +93,12 @@ pub fn run_decoder_thread(
                     track_id = s_track.id;
                     source_rate = s_track.codec_params.sample_rate.unwrap_or(48000);
 
+                    // Validate sample rate — refuse obviously bogus values
+                    if !(8000..=192000).contains(&source_rate) {
+                        eprintln!("[Decoder {}] Bogus sample rate {} Hz, defaulting to 48000", deck_id, source_rate);
+                        source_rate = 48000;
+                    }
+
                     let dec = match symphonia::default::get_codecs().make(&s_track.codec_params, &DecoderOptions::default()) {
                         Ok(d) => d,
                         Err(e) => {
@@ -111,10 +123,41 @@ pub fn run_decoder_thread(
                         None
                     };
 
+                    // Query the exact input frame count the resampler needs per process() call
+                    resampler_chunk_size = if let Some(ref resamp) = resampler {
+                        let needed = resamp.input_frames_next();
+                        println!("[Decoder {}] Resampler needs {} frames per call (fft ratio)", deck_id, needed);
+                        needed
+                    } else {
+                        chunk_size
+                    };
+
                     atomics.flush_requested.store(true, Ordering::SeqCst);
                 }
                 DecoderCommand::Play => {
                     println!("[Decoder {}] Play command", deck_id);
+                    if file_finished && fifo_l.is_empty() {
+                        // Track finished — restart from beginning
+                        println!("[Decoder {}] Track was finished, restarting from beginning", deck_id);
+                        if let (Some(reader), Some(dec)) = (&mut format_reader, &mut decoder) {
+                            let seek_to = SeekTo::Time {
+                                time: symphonia::core::units::Time::from(0.0),
+                                track_id: Some(track_id),
+                            };
+                            if let Ok(_) = reader.seek(SeekMode::Coarse, seek_to) {
+                                dec.reset();
+                                if let Some(ref mut resamp) = resampler {
+                                    resamp.reset();
+                                }
+                                fifo_l.clear();
+                                fifo_r.clear();
+                                file_finished = false;
+                                current_decode_samples = 0;
+                                atomics.position_ms.store(0, Ordering::SeqCst);
+                                atomics.flush_requested.store(true, Ordering::SeqCst);
+                            }
+                        }
+                    }
                     playing = true;
                     atomics.playing.store(true, Ordering::SeqCst);
                 }
@@ -133,6 +176,9 @@ pub fn run_decoder_thread(
                         match reader.seek(SeekMode::Coarse, seek_to) {
                             Ok(_) => {
                                 dec.reset();
+                                if let Some(ref mut resamp) = resampler {
+                                    resamp.reset();
+                                }
                                 fifo_l.clear();
                                 fifo_r.clear();
                                 file_finished = false;
@@ -167,6 +213,9 @@ pub fn run_decoder_thread(
                         match reader.seek(SeekMode::Coarse, seek_to) {
                             Ok(_) => {
                                 dec.reset();
+                                if let Some(ref mut resamp) = resampler {
+                                    resamp.reset();
+                                }
                                 fifo_l.clear();
                                 fifo_r.clear();
                                 file_finished = false;
@@ -183,28 +232,41 @@ pub fn run_decoder_thread(
             }
         }
 
-        // 3. If playing, check loop markers
-        let current_time_secs = current_decode_samples as f64 / source_rate as f64;
-        let active_loop_region = {
+        // 3. Check for active loop — do this BEFORE the auto-stop checks so we don't
+        //    accidentally stop while the loop seeks back and refills
+        let has_active_loop = {
             let guard = atomics.active_loop.lock().unwrap();
-            guard.clone()
+            guard.is_some()
         };
 
-        if let Some(loop_reg) = active_loop_region {
-            if current_time_secs >= loop_reg.end_secs {
-                if let (Some(reader), Some(dec)) = (&mut format_reader, &mut decoder) {
-                    println!("[Decoder {}] Loop wrap: seeking back to {}", deck_id, loop_reg.start_secs);
-                    let seek_to = SeekTo::Time {
-                        time: symphonia::core::units::Time::from(loop_reg.start_secs),
-                        track_id: Some(track_id),
-                    };
-                    if let Ok(_) = reader.seek(SeekMode::Coarse, seek_to) {
-                        dec.reset();
-                        fifo_l.clear();
-                        fifo_r.clear();
-                        file_finished = false;
-                        current_decode_samples = (loop_reg.start_secs * source_rate as f64) as u64;
-                        atomics.position_ms.store((loop_reg.start_secs * 1000.0) as u64, Ordering::SeqCst);
+        if playing && has_active_loop {
+            let current_time_secs = current_decode_samples as f64 / source_rate as f64;
+            let loop_reg = {
+                let guard = atomics.active_loop.lock().unwrap();
+                guard.clone()
+            };
+
+            if let Some(loop_reg) = loop_reg {
+                if current_time_secs >= loop_reg.end_secs {
+                    if let (Some(reader), Some(dec)) = (&mut format_reader, &mut decoder) {
+                        println!("[Decoder {}] Loop wrap: seeking back to {}", deck_id, loop_reg.start_secs);
+                        let seek_to = SeekTo::Time {
+                            time: symphonia::core::units::Time::from(loop_reg.start_secs),
+                            track_id: Some(track_id),
+                        };
+                        if let Ok(_) = reader.seek(SeekMode::Coarse, seek_to) {
+                            dec.reset();
+                            if let Some(ref mut resamp) = resampler {
+                                resamp.reset();
+                            }
+                            fifo_l.clear();
+                            fifo_r.clear();
+                            file_finished = false;
+                            current_decode_samples = (loop_reg.start_secs * source_rate as f64) as u64;
+                            atomics.position_ms.store((loop_reg.start_secs * 1000.0) as u64, Ordering::SeqCst);
+                            atomics.flush_requested.store(true, Ordering::SeqCst);
+                            did_work = true;
+                        }
                     }
                 }
             }
@@ -238,6 +300,7 @@ pub fn run_decoder_thread(
                                         }
                                     }
                                     current_decode_samples += frames;
+                                    did_work = true;
                                 }
                                 Err(e) => {
                                     eprintln!("[Decoder {}] Decode error: {:?}", deck_id, e);
@@ -257,9 +320,9 @@ pub fn run_decoder_thread(
             }
         }
 
-        // 5. If we have finished decoding the file and the FIFO has leftovers, pad to chunk_size if resampler is present
-        if file_finished && !fifo_l.is_empty() && resampler.is_some() && fifo_l.len() < chunk_size {
-            while fifo_l.len() < chunk_size {
+        // 5. If we have finished decoding and the FIFO has leftovers, pad to resampler_chunk_size
+        if file_finished && !fifo_l.is_empty() && resampler.is_some() && fifo_l.len() < resampler_chunk_size {
+            while fifo_l.len() < resampler_chunk_size {
                 fifo_l.push_back(0.0);
                 fifo_r.push_back(0.0);
             }
@@ -267,23 +330,28 @@ pub fn run_decoder_thread(
 
         // 6. Process resampling and push to ring buffer
         if let Some(ref mut resamp) = resampler {
-            // Check if there is enough space in the output buffer to hold the max output size of the resampler
             let max_out_frames = resamp.output_frames_max();
-            if fifo_l.len() >= chunk_size && producer.slots() >= 2 * max_out_frames {
-                let mut input_l = Vec::with_capacity(chunk_size);
-                let mut input_r = Vec::with_capacity(chunk_size);
-                for _ in 0..chunk_size {
+            if fifo_l.len() >= resampler_chunk_size && producer.slots() >= 2 * max_out_frames {
+                let mut input_l = Vec::with_capacity(resampler_chunk_size);
+                let mut input_r = Vec::with_capacity(resampler_chunk_size);
+                for _ in 0..resampler_chunk_size {
                     input_l.push(fifo_l.pop_front().unwrap());
                     input_r.push(fifo_r.pop_front().unwrap());
                 }
 
-                if let Ok(output) = resamp.process(&[input_l, input_r], None) {
-                    let out_l = &output[0];
-                    let out_r = &output[1];
-                    let out_len = out_l.len();
-                    for i in 0..out_len {
-                        let _ = producer.push(out_l[i]);
-                        let _ = producer.push(out_r[i]);
+                match resamp.process(&[input_l, input_r], None) {
+                    Ok(output) => {
+                        let out_l = &output[0];
+                        let out_r = &output[1];
+                        let out_len = out_l.len();
+                        for i in 0..out_len {
+                            let _ = producer.push(out_l[i]);
+                            let _ = producer.push(out_r[i]);
+                        }
+                        did_work = true;
+                    }
+                    Err(e) => {
+                        eprintln!("[Decoder {}] Resample error: {:?}", deck_id, e);
                     }
                 }
             } else if producer.slots() < 2 * max_out_frames {
@@ -300,22 +368,24 @@ pub fn run_decoder_thread(
                     let _ = producer.push(l);
                     let _ = producer.push(r);
                 }
-            } else if fifo_l.is_empty() && file_finished {
-                // Loop has finished playing, auto-pause or loop
-                playing = false;
-                atomics.playing.store(false, Ordering::SeqCst);
-                println!("[Decoder {}] Track finished playing", deck_id);
-            } else {
+                did_work = true;
+            } else if producer.slots() < 2 {
                 // Ring buffer is full, sleep briefly
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
 
-        // If FIFO is empty and file is finished, pause
-        if file_finished && fifo_l.is_empty() {
+        // 7. Auto-stop only when: no loop is active, file is finished, and FIFO is drained
+        if !has_active_loop && file_finished && fifo_l.is_empty() && playing {
             playing = false;
             atomics.playing.store(false, Ordering::SeqCst);
             println!("[Decoder {}] Track finished playing", deck_id);
+        }
+
+        // 8. If no work was done and we're playing, briefly yield CPU
+        //    to avoid spinning at 100% on one core
+        if playing && !did_work {
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 }

@@ -185,5 +185,11 @@ pub fn run_mixer_thread(
             let _ = cue_producer.push(cue_l);
             let _ = cue_producer.push(cue_r);
         }
+
+        // Brief yield to cap mixer CPU usage.
+        // The mixer produces in batches (up to 512 frames per iteration),
+        // so sleeping 1ms per batch is negligible for throughput but
+        // prevents spinning at 100%.
+        std::thread::sleep(Duration::from_millis(1));
     }
 }

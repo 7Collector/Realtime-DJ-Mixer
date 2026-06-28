@@ -29,6 +29,12 @@ pub fn run() {
     let default_master = host.default_output_device().and_then(|d| d.name().ok()).unwrap_or_default();
     let default_cue = host.default_output_device().and_then(|d| d.name().ok()).unwrap_or_default();
 
+    let deck_a_emit = deck_a.clone();
+    let deck_b_emit = deck_b.clone();
+    let mixer_emit = mixer.clone();
+    let master_device_id_emit = Arc::new(std::sync::Mutex::new(default_master.clone()));
+    let cue_device_id_emit = Arc::new(std::sync::Mutex::new(default_cue.clone()));
+
     // 3. Create app state
     let app_state = AppState {
         library: std::sync::Mutex::new(load_library()),
@@ -40,15 +46,11 @@ pub fn run() {
         mixer_sender: channels.mixer_sender,
         master_stream: std::sync::Mutex::new(Some(state::SendStream(master_stream))),
         cue_stream: std::sync::Mutex::new(Some(state::SendStream(cue_stream))),
-        master_device_id: std::sync::Mutex::new(default_master.clone()),
-        cue_device_id: std::sync::Mutex::new(default_cue.clone()),
+        master_device_id: master_device_id_emit.clone(),
+        cue_device_id: cue_device_id_emit.clone(),
         recording_path: std::sync::Mutex::new(None),
         recorder_active_flag: std::sync::Mutex::new(None),
     };
-
-    let deck_a_emit = deck_a.clone();
-    let deck_b_emit = deck_b.clone();
-    let mixer_emit = mixer.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -108,6 +110,8 @@ pub fn run() {
                     let pos_b = deck_b_emit.position_ms.load(Ordering::Relaxed) as f64 / 1000.0;
 
                     let cue_b = mixer_emit.cue_source_deck.load(Ordering::Relaxed);
+                    let master_dev = master_device_id_emit.lock().unwrap().clone();
+                    let cue_dev = cue_device_id_emit.lock().unwrap().clone();
 
                     // Emit state
                     let payload = serde_json::json!({
@@ -140,6 +144,8 @@ pub fn run() {
                             "master_volume": mixer_emit.get_f32(&mixer_emit.master_volume),
                             "cue_source_deck": if cue_b { "b" } else { "a" },
                             "recording": mixer_emit.recording.load(Ordering::Relaxed),
+                            "master_device_id": master_dev,
+                            "cue_device_id": cue_dev,
                         }
                     });
 

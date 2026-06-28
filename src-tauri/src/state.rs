@@ -96,8 +96,8 @@ pub struct AppState {
     pub mixer_sender: Sender<MixerCommand>,
     pub master_stream: Mutex<Option<SendStream>>,
     pub cue_stream: Mutex<Option<SendStream>>,
-    pub master_device_id: Mutex<String>,
-    pub cue_device_id: Mutex<String>,
+    pub master_device_id: Arc<Mutex<String>>,
+    pub cue_device_id: Arc<Mutex<String>>,
     pub recording_path: Mutex<Option<String>>,
     pub recorder_active_flag: Mutex<Option<Arc<AtomicBool>>>,
 }
