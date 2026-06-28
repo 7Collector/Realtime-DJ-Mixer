@@ -398,7 +398,7 @@ function WaveformCanvas({ deckId, track, positionSecs, playing, durationSecs, bp
     const elapsed = currentPositionRef.current;
     const visibleDuration = 6.0;
     const tMin = elapsed - visibleDuration / 2;
-    const targetSecs = tMin + relativeX * visibleDuration;
+    const targetSecs = tMin + (1.0 - relativeX) * visibleDuration;
     const clamped = Math.max(0, Math.min(durationSecs, targetSecs));
     onSeek(clamped / durationSecs);
   };
