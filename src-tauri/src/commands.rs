@@ -5,7 +5,7 @@ use crate::models::{Library, Track, LoopRegion, Playlist};
 use crate::state::{AppState, DecoderCommand, SendStream};
 use crate::engine::mixer::MixerCommand;
 use crate::engine::output::{get_audio_devices, find_device_by_name, build_output_stream, DeviceInfo};
-use crate::library::{load_library, save_library, import_track};
+use crate::library::{save_library, import_track};
 
 #[tauri::command]
 pub fn get_library(state: tauri::State<'_, AppState>) -> Library {

@@ -2,9 +2,8 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use crossbeam_channel::Sender;
 use uuid::Uuid;
-use crate::models::{Library, Track, LoopRegion, DeckState, MixerState};
+use crate::models::{Library, Track, LoopRegion};
 use crate::engine::mixer::MixerCommand;
-use cpal::Stream;
 
 pub struct DeckAtomics {
     pub playing: AtomicBool,
@@ -82,6 +81,9 @@ pub enum DecoderCommand {
     JumpToCue(f64),
 }
 
+/// Wrapper to hold a cpal::Stream alive as a drop guard.
+/// The inner field is never read directly — only constructed and dropped.
+#[allow(dead_code)]
 pub struct SendStream(pub cpal::Stream);
 unsafe impl Send for SendStream {}
 unsafe impl Sync for SendStream {}

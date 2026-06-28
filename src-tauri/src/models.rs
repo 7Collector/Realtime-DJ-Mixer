@@ -20,6 +20,7 @@ pub struct Track {
     pub waveform_peaks_path: Option<String>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DeckState {
     pub deck_id: String, // "a" or "b"
@@ -33,6 +34,7 @@ pub struct DeckState {
     pub active_loop: Option<LoopRegion>,
 }
 
+#[allow(dead_code)]
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct MixerState {
     pub crossfader: f32,       // 0.0 (full A) - 1.0 (full B)

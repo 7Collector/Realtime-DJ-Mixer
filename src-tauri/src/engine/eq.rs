@@ -10,6 +10,7 @@ pub struct BiquadCoefficients {
 }
 
 impl BiquadCoefficients {
+    #[allow(dead_code)]
     pub fn identity() -> Self {
         Self {
             b0: 1.0,
