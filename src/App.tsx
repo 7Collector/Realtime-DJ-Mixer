@@ -21,8 +21,36 @@ function RotaryKnob({ min, max, value, defaultValue, label, valueDisplay, onChan
   const knobRef = useRef<HTMLDivElement | null>(null);
   const startY = useRef(0);
   const startValue = useRef(0);
+  const valueRef = useRef(value);
+
+  // Keep value ref synchronized for stable wheel listener
+  useEffect(() => {
+    valueRef.current = value;
+  }, [value]);
+
+  // Setup non-passive wheel event listener on hover to allow scrolling
+  useEffect(() => {
+    const knob = knobRef.current;
+    if (!knob) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault(); // Prevent page scroll
+      const range = max - min;
+      const step = 0.05 * range; // 5% range change per scroll notch
+      const delta = -Math.sign(e.deltaY) * step;
+      let newValue = valueRef.current + delta;
+      newValue = Math.max(min, Math.min(max, newValue));
+      onChange(newValue);
+    };
+
+    knob.addEventListener('wheel', handleWheel, { passive: false });
+    return () => {
+      knob.removeEventListener('wheel', handleWheel);
+    };
+  }, [min, max, onChange]);
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    e.preventDefault(); // Prevent text selection on parent containers
     const knob = knobRef.current;
     if (!knob) return;
     knob.setPointerCapture(e.pointerId);

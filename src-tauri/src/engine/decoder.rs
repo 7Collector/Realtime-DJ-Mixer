@@ -115,6 +115,24 @@ pub fn run_decoder_thread(
                 }
                 DecoderCommand::Play => {
                     println!("[Decoder {}] Play command", deck_id);
+                    if file_finished && fifo_l.is_empty() {
+                        println!("[Decoder {}] Track was finished, restarting from beginning", deck_id);
+                        if let (Some(reader), Some(dec)) = (&mut format_reader, &mut decoder) {
+                            let seek_to = SeekTo::Time {
+                                time: symphonia::core::units::Time::from(0.0),
+                                track_id: Some(track_id),
+                            };
+                            if let Ok(_) = reader.seek(SeekMode::Coarse, seek_to) {
+                                dec.reset();
+                                fifo_l.clear();
+                                fifo_r.clear();
+                                file_finished = false;
+                                current_decode_samples = 0;
+                                atomics.position_ms.store(0, Ordering::SeqCst);
+                                atomics.flush_requested.store(true, Ordering::SeqCst);
+                            }
+                        }
+                    }
                     playing = true;
                     atomics.playing.store(true, Ordering::SeqCst);
                 }
@@ -302,9 +320,11 @@ pub fn run_decoder_thread(
                 }
             } else if fifo_l.is_empty() && file_finished {
                 // Loop has finished playing, auto-pause or loop
-                playing = false;
-                atomics.playing.store(false, Ordering::SeqCst);
-                println!("[Decoder {}] Track finished playing", deck_id);
+                if playing {
+                    playing = false;
+                    atomics.playing.store(false, Ordering::SeqCst);
+                    println!("[Decoder {}] Track finished playing", deck_id);
+                }
             } else {
                 // Ring buffer is full, sleep briefly
                 std::thread::sleep(Duration::from_millis(5));
@@ -312,7 +332,7 @@ pub fn run_decoder_thread(
         }
 
         // If FIFO is empty and file is finished, pause
-        if file_finished && fifo_l.is_empty() {
+        if file_finished && fifo_l.is_empty() && playing {
             playing = false;
             atomics.playing.store(false, Ordering::SeqCst);
             println!("[Decoder {}] Track finished playing", deck_id);

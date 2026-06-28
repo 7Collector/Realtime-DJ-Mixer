@@ -884,6 +884,8 @@ body, html {
   margin-bottom: 4px;
   position: relative;
   width: 100%;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .knob {
