@@ -373,11 +373,11 @@ function setupEventListeners() {
   // Pitch Sliders
   setupFaderVerticalDrag(document.getElementById('deck-a-pitch-track'), document.getElementById('deck-a-pitch-handle'), (val) => {
     updatePitch('A', val);
-  }, true); // invert pitch drag (top is negative/slower or positive/faster, usually DJ sliders have + at bottom. Let's do Standard: bottom is + pitch, top is - pitch)
+  }, false); // invert pitch drag (top is negative/slower or positive/faster, usually DJ sliders have + at bottom. Let's do Standard: bottom is + pitch, top is - pitch)
   
   setupFaderVerticalDrag(document.getElementById('deck-b-pitch-track'), document.getElementById('deck-b-pitch-handle'), (val) => {
     updatePitch('B', val);
-  }, true);
+  }, false);
   
   // Pitch bend buttons
   document.getElementById('deck-a-bend-plus').addEventListener('mousedown', () => pitchBend('A', 0.05));
