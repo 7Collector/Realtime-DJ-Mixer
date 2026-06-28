@@ -769,7 +769,7 @@ export default function App() {
                 }}
                 trackClass="pitch-slider-track"
                 handleClass="pitch-handle"
-                inverted={true}
+                
               />
             </div>
             
@@ -1113,7 +1113,7 @@ export default function App() {
                 }}
                 trackClass="pitch-slider-track"
                 handleClass="pitch-handle"
-                inverted={true}
+                
               />
             </div>
             
