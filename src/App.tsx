@@ -430,6 +430,8 @@ export default function App() {
   // Deck local knobs
   const [deckAKnobs, setDeckAKnobs] = useState({ gain: 1.0, hi: 0.0, mid: 0.0, lo: 0.0, filter: 0.0, pitch: 0.5 });
   const [deckBKnobs, setDeckBKnobs] = useState({ gain: 1.0, hi: 0.0, mid: 0.0, lo: 0.0, filter: 0.0, pitch: 0.5 });
+  const jogStateA = useRef({ dragging: false, startY: 0, startPitch: 0.5, originalPitch: 0.5 });
+  const jogStateB = useRef({ dragging: false, startY: 0, startPitch: 0.5, originalPitch: 0.5 });
   
   // Fetch lists from database
   const fetchLibrary = async () => {
@@ -497,6 +499,14 @@ export default function App() {
     return `${mins.toString().padStart(2, '0')}:${remainingSecs.toString().padStart(2, '0')}.${millis.toString().padStart(2, '0')}`;
   };
 
+  // Helpers
+  const sliderToPitch = (slider: number): number => {
+    // slider 0..1, 0.5 = center. Converts to pitch factor for Rust backend.
+    // 1.0 = normal, <1 = faster, >1 = slower
+    const pitchPct = (0.5 - slider) * 2 * 0.10; // ±10% range at slider extremes
+    return 1.0 / (1.0 + pitchPct);
+  };
+
   // Commands wrappers
   const handlePlayToggle = (deckId: 'a' | 'b', playing: boolean) => {
     invoke(playing ? 'pause' : 'play', { deck: deckId }).catch(console.error);
@@ -559,20 +569,20 @@ export default function App() {
   };
 
   const handleFilterChange = (deckId: 'a' | 'b', val: number) => {
-    // Filter is local visual knob, but we can hook it up or display
     if (deckId === 'a') setDeckAKnobs(p => ({ ...p, filter: val }));
     else setDeckBKnobs(p => ({ ...p, filter: val }));
-    
-    // As a fun shortcut, map filter to cut EQs in Rust backend!
-    // LPF (val < 0) reduces HI EQ. HPF (val > 0) reduces LO EQ.
-    if (val < 0) {
-      invoke('set_eq', { deck: deckId, band: 'high', valueDb: val * 24.0 }).catch(console.error);
-    } else if (val > 0) {
-      invoke('set_eq', { deck: deckId, band: 'low', valueDb: -val * 24.0 }).catch(console.error);
-    } else {
-      invoke('set_eq', { deck: deckId, band: 'high', valueDb: 0.0 }).catch(console.error);
-      invoke('set_eq', { deck: deckId, band: 'low', valueDb: 0.0 }).catch(console.error);
+    // val is -1..1. Map to filter frequency:
+    //   negative = HPF (20..1000 Hz), positive = LPF (100..20000 Hz), 0 = bypass
+    let filterHz = 0.0;
+    if (val > 0.01) {
+      // LPF: val 0..1 maps to 20000..100 Hz (log scale)
+      filterHz = 20000.0 * Math.pow(100.0 / 20000.0, val);
+    } else if (val < -0.01) {
+      // HPF: val -1..0 maps to 20..1000 Hz (log scale)
+      const absVal = -val;
+      filterHz = -(20.0 * Math.pow(1000.0 / 20.0, absVal));
     }
+    invoke('set_filter', { deck: deckId, filterHz }).catch(console.error);
   };
 
   const handleMasterGainChange = (val: number) => {
@@ -603,16 +613,22 @@ export default function App() {
     const otherBpm = otherTrack.bpm || 120;
     const originalBpm = currentTrack.bpm || 120;
     
-    // Pitch percentage required to match other BPM
-    const targetPitch = (otherBpm / originalBpm) - 1.0;
-    // Map to slider position (0..1) where 0.5 is center (neutral)
-    const newPitchSlider = 0.5 + (targetPitch / 0.20);
+    // Pitch factor required to match other BPM
+    // If other is 130 and we're 120, we need 130/120 ≈ 1.083x speed
+    const pitchFactor = otherBpm / originalBpm;
+    // Convert to slider position (0..1, 0.5 = neutral), ±10% range
+    const pitchPct = (1.0 / pitchFactor) - 1.0;
+    const newPitchSlider = 0.5 - (pitchPct / 0.20);
     
-    if (deckId === 'a') setDeckAKnobs(p => ({ ...p, pitch: newPitchSlider }));
-    else setDeckBKnobs(p => ({ ...p, pitch: newPitchSlider }));
+    if (deckId === 'a') {
+      setDeckAKnobs(p => ({ ...p, pitch: newPitchSlider }));
+      invoke('set_pitch', { deck: 'a', pitch: sliderToPitch(newPitchSlider) }).catch(console.error);
+    } else {
+      setDeckBKnobs(p => ({ ...p, pitch: newPitchSlider }));
+      invoke('set_pitch', { deck: 'b', pitch: sliderToPitch(newPitchSlider) }).catch(console.error);
+    }
     
-    // In Rust, pitch/playbackRate is implicitly scaled when we adjust position and sync.
-    // For now we sync the grid phase
+    // Sync phase position
     if (currentDeckState.playing && otherDeckState.playing) {
       invoke('seek', { deck: deckId, positionSecs: otherDeckState.position_secs }).catch(console.error);
     }
@@ -624,13 +640,64 @@ export default function App() {
     if (currentDeckState.active_loop) {
       invoke('clear_loop', { deck: deckId }).catch(console.error);
     } else {
-      // Create a 4 beat loop starting at current position
-      const start = currentDeckState.position_secs;
-      const bpm = (deckId === 'a' ? loadedTrackA?.bpm : loadedTrackB?.bpm) || 120;
-      const beatLen = 60 / bpm;
-      const end = start + (4 * beatLen);
-      invoke('set_loop', { deck: deckId, startSecs: start, endSecs: end }).catch(console.error);
+      handleSetLoopByBeats(deckId, 4);
     }
+  };
+
+  const handleSetLoopByBeats = (deckId: 'a' | 'b', beats: number) => {
+    const deckState = deckId === 'a' ? deckAState : deckBState;
+    const track = deckId === 'a' ? loadedTrackA : loadedTrackB;
+    if (!deckState || !track) return;
+    
+    const start = deckState.position_secs;
+    const bpm = track.bpm || 120;
+    const beatLen = 60 / bpm;
+    const end = Math.min(track.duration_secs, start + (beats * beatLen));
+    invoke('set_loop', { deck: deckId, startSecs: start, endSecs: end }).catch(console.error);
+  };
+
+  // Jog wheel nudge — temporarily speeds up/slows down for beatmatching
+  const handleJogStart = (deckId: 'a' | 'b', e: React.PointerEvent) => {
+    const jog = deckId === 'a' ? jogStateA : jogStateB;
+    jog.current = {
+      dragging: true,
+      startY: e.clientY,
+      startPitch: deckId === 'a' ? deckAKnobs.pitch : deckBKnobs.pitch,
+      originalPitch: deckId === 'a' ? deckAKnobs.pitch : deckBKnobs.pitch,
+    };
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+  };
+
+  const handleJogMove = (deckId: 'a' | 'b', e: React.PointerEvent) => {
+    const jog = deckId === 'a' ? jogStateA : jogStateB;
+    if (!jog.current.dragging) return;
+    const deltaY = jog.current.startY - e.clientY;
+    // Each 50px of drag = ±2% pitch
+    const pitchDelta = (deltaY / 50) * 0.02;
+    const newPitch = Math.max(0, Math.min(1, jog.current.startPitch + pitchDelta));
+    if (deckId === 'a') {
+      setDeckAKnobs(p => ({ ...p, pitch: newPitch }));
+      invoke('set_pitch', { deck: 'a', pitch: sliderToPitch(newPitch) }).catch(console.error);
+    } else {
+      setDeckBKnobs(p => ({ ...p, pitch: newPitch }));
+      invoke('set_pitch', { deck: 'b', pitch: sliderToPitch(newPitch) }).catch(console.error);
+    }
+  };
+
+  const handleJogEnd = (deckId: 'a' | 'b', _e: React.PointerEvent) => {
+    const jog = deckId === 'a' ? jogStateA : jogStateB;
+    if (!jog.current.dragging) return;
+    // Snap back to original pitch on release
+    const orig = jog.current.originalPitch;
+    if (deckId === 'a') {
+      setDeckAKnobs(p => ({ ...p, pitch: orig }));
+      invoke('set_pitch', { deck: 'a', pitch: sliderToPitch(orig) }).catch(console.error);
+    } else {
+      setDeckBKnobs(p => ({ ...p, pitch: orig }));
+      invoke('set_pitch', { deck: 'b', pitch: sliderToPitch(orig) }).catch(console.error);
+    }
+    jog.current.dragging = false;
   };
 
   // Resolved dynamic fields
@@ -764,7 +831,13 @@ export default function App() {
           
           <div className="deck-controls-floor">
             <div className="jog-wheel-container">
-              <div className="jog-wheel" id="deck-a-jog">
+              <div className="jog-wheel" id="deck-a-jog"
+                onPointerDown={(e) => handleJogStart('a', e)}
+                onPointerMove={(e) => handleJogMove('a', e)}
+                onPointerUp={(e) => handleJogEnd('a', e)}
+                onPointerCancel={(e) => handleJogEnd('a', e)}
+                style={{ touchAction: 'none' }}
+              >
                 <div className="jog-outer-bevel"></div>
                 <div className="jog-knurl"></div>
                 <div className="jog-face">
@@ -793,12 +866,10 @@ export default function App() {
                 value={deckAKnobs.pitch}
                 onChange={(val) => {
                   setDeckAKnobs(p => ({ ...p, pitch: val }));
-                  // Sync pitch playbackRate effect in rust
-                  invoke('seek', { deck: 'a', positionSecs: elapsedA }).catch(console.error); // refresh
+                  invoke('set_pitch', { deck: 'a', pitch: sliderToPitch(val) }).catch(console.error);
                 }}
                 trackClass="pitch-slider-track"
                 handleClass="pitch-handle"
-                
               />
             </div>
             
@@ -807,7 +878,12 @@ export default function App() {
                 <span className="panel-section-title">LOOP CONTROLS</span>
                 <div className="loop-buttons">
                   {[1, 2, 4, 8, 16].map(sz => (
-                    <button key={sz} className="btn-hardware btn-loop-size active" style={{ opacity: sz === 4 ? 1 : 0.6 }}>
+                    <button
+                      key={sz}
+                      className="btn-hardware btn-loop-size active"
+                      style={{ opacity: sz === 4 ? 1 : 0.6 }}
+                      onClick={() => handleSetLoopByBeats('a', sz)}
+                    >
                       {sz}
                     </button>
                   ))}
@@ -1109,7 +1185,13 @@ export default function App() {
           
           <div className="deck-controls-floor">
             <div className="jog-wheel-container">
-              <div className="jog-wheel" id="deck-b-jog">
+              <div className="jog-wheel" id="deck-b-jog"
+                onPointerDown={(e) => handleJogStart('b', e)}
+                onPointerMove={(e) => handleJogMove('b', e)}
+                onPointerUp={(e) => handleJogEnd('b', e)}
+                onPointerCancel={(e) => handleJogEnd('b', e)}
+                style={{ touchAction: 'none' }}
+              >
                 <div className="jog-outer-bevel"></div>
                 <div className="jog-knurl"></div>
                 <div className="jog-face">
@@ -1138,7 +1220,7 @@ export default function App() {
                 value={deckBKnobs.pitch}
                 onChange={(val) => {
                   setDeckBKnobs(p => ({ ...p, pitch: val }));
-                  invoke('seek', { deck: 'b', positionSecs: elapsedB }).catch(console.error);
+                  invoke('set_pitch', { deck: 'b', pitch: sliderToPitch(val) }).catch(console.error);
                 }}
                 trackClass="pitch-slider-track"
                 handleClass="pitch-handle"
@@ -1151,7 +1233,12 @@ export default function App() {
                 <span className="panel-section-title">LOOP CONTROLS</span>
                 <div className="loop-buttons">
                   {[1, 2, 4, 8, 16].map(sz => (
-                    <button key={sz} className="btn-hardware btn-loop-size active" style={{ opacity: sz === 4 ? 1 : 0.6 }}>
+                    <button
+                      key={sz}
+                      className="btn-hardware btn-loop-size active"
+                      style={{ opacity: sz === 4 ? 1 : 0.6 }}
+                      onClick={() => handleSetLoopByBeats('b', sz)}
+                    >
                       {sz}
                     </button>
                   ))}

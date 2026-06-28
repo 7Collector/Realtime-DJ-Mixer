@@ -11,6 +11,8 @@ pub struct DeckAtomics {
     pub eq_low: AtomicU32,       // f32 bits (dB)
     pub eq_mid: AtomicU32,       // f32 bits (dB)
     pub eq_high: AtomicU32,      // f32 bits (dB)
+    pub playback_rate: AtomicU32, // f32 bits — 1.0 = normal, <1 = faster, >1 = slower
+    pub filter_freq: AtomicU32,   // f32 bits — >0 = LPF cutoff Hz, <0 = HPF cutoff Hz, 0 = bypass
     pub position_ms: AtomicU64,  // u64 ms
     pub duration_ms: AtomicU64,  // u64 ms
     pub flush_requested: AtomicBool,
@@ -26,6 +28,8 @@ impl DeckAtomics {
             eq_low: AtomicU32::new(0.0f32.to_bits()),
             eq_mid: AtomicU32::new(0.0f32.to_bits()),
             eq_high: AtomicU32::new(0.0f32.to_bits()),
+            playback_rate: AtomicU32::new(1.0f32.to_bits()),
+            filter_freq: AtomicU32::new(0.0f32.to_bits()),
             position_ms: AtomicU64::new(0),
             duration_ms: AtomicU64::new(0),
             flush_requested: AtomicBool::new(false),
@@ -75,6 +79,7 @@ pub enum DecoderCommand {
     Play,
     Pause,
     Seek(f64),
+    SetPitch(f64), // 1.0 = normal, <1 = faster, >1 = slower
     SetLoop(LoopRegion),
     ClearLoop,
     SetCuePoint(f64),

@@ -8,7 +8,7 @@ use symphonia::core::formats::{FormatReader, FormatOptions, SeekMode, SeekTo};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
-use rubato::{Resampler, FftFixedInOut};
+use rubato::{Resampler, FastFixedIn, PolynomialDegree};
 
 use crate::state::{DeckAtomics, DecoderCommand};
 use crate::engine::ring::Producer;
@@ -21,7 +21,7 @@ pub fn run_decoder_thread(
 ) {
     let mut format_reader: Option<Box<dyn FormatReader>> = None;
     let mut decoder: Option<Box<dyn Decoder>> = None;
-    let mut resampler: Option<FftFixedInOut<f32>> = None;
+    let mut resampler: Option<FastFixedIn<f32>> = None;
     let mut source_rate: u32 = 48000;
     let mut track_id: u32 = 0;
     let mut current_decode_samples: u64 = 0;
@@ -31,10 +31,10 @@ pub fn run_decoder_thread(
     let mut fifo_l: VecDeque<f32> = VecDeque::with_capacity(32768);
     let mut fifo_r: VecDeque<f32> = VecDeque::with_capacity(32768);
 
-    // Base chunk size for decoding (how many frames we request per decode packet)
+    // Fixed chunk size for resampling — FastFixedIn always takes this many input frames
     let chunk_size = 1024;
-    // Actual chunk size the resampler needs per process() call — set after construction
-    let mut resampler_chunk_size: usize = chunk_size;
+    // Max output frames the resampler can produce per call (at max ratio)
+    let mut max_output_frames: usize = 2048;
 
     println!("[Decoder {}] Thread started", deck_id);
 
@@ -63,6 +63,8 @@ pub fn run_decoder_thread(
                     atomics.duration_ms.store((track.duration_secs * 1000.0) as u64, Ordering::SeqCst);
                     *atomics.track_id.lock().unwrap() = Some(track.id);
                     *atomics.active_loop.lock().unwrap() = None;
+                    // Reset pitch to neutral on new track
+                    atomics.playback_rate.store(1.0f32.to_bits(), Ordering::Relaxed);
 
                     // Open file
                     let file = match File::open(&track.path) {
@@ -110,29 +112,37 @@ pub fn run_decoder_thread(
                     format_reader = Some(reader);
                     decoder = Some(dec);
 
-                    // Create resampler if needed
-                    resampler = if source_rate != 48000 {
-                        match FftFixedInOut::<f32>::new(source_rate as usize, 48000, chunk_size, 2) {
-                            Ok(r) => Some(r),
-                            Err(e) => {
-                                eprintln!("[Decoder {}] Failed to create resampler: {:?}", deck_id, e);
-                                None
-                            }
+                    // Always create a FastFixedIn resampler (even at 48kHz) for pitch control.
+                    // Base ratio = 48000 / source_rate — converts source to 48kHz at neutral pitch.
+                    let base_ratio = 48000.0 / source_rate as f64;
+                    match FastFixedIn::<f32>::new(
+                        base_ratio,
+                        1.5,  // max relative ratio — covers ±50% pitch range
+                        PolynomialDegree::Cubic,
+                        chunk_size,
+                        2,
+                    ) {
+                        Ok(r) => {
+                            println!("[Decoder {}] Resampler created: base_ratio={:.4}, source_rate={} Hz", deck_id, base_ratio, source_rate);
+                            resampler = Some(r);
+                            max_output_frames = resampler.as_ref().unwrap().output_frames_max();
                         }
-                    } else {
-                        None
-                    };
-
-                    // Query the exact input frame count the resampler needs per process() call
-                    resampler_chunk_size = if let Some(ref resamp) = resampler {
-                        let needed = resamp.input_frames_next();
-                        println!("[Decoder {}] Resampler needs {} frames per call (fft ratio)", deck_id, needed);
-                        needed
-                    } else {
-                        chunk_size
-                    };
+                        Err(e) => {
+                            eprintln!("[Decoder {}] Failed to create resampler: {:?}", deck_id, e);
+                            // Without a resampler we can't play — mark error
+                            continue;
+                        }
+                    }
 
                     atomics.flush_requested.store(true, Ordering::SeqCst);
+                }
+                DecoderCommand::SetPitch(pitch) => {
+                    // pitch: 1.0 = normal, <1 = faster, >1 = slower
+                    atomics.set_f32(&atomics.playback_rate, pitch as f32);
+                    if let Some(ref mut resamp) = resampler {
+                        // Ignore error — ratio bounds are handled by the frontend
+                        let _ = resamp.set_resample_ratio_relative(pitch, true);
+                    }
                 }
                 DecoderCommand::Play => {
                     println!("[Decoder {}] Play command", deck_id);
@@ -147,6 +157,9 @@ pub fn run_decoder_thread(
                                 dec.reset();
                                 if let Some(ref mut resamp) = resampler {
                                     resamp.reset();
+                                    // Re-apply pitch after reset
+                                    let pitch = atomics.get_f32(&atomics.playback_rate);
+                                    let _ = resamp.set_resample_ratio_relative(pitch as f64, false);
                                 }
                                 fifo_l.clear();
                                 fifo_r.clear();
@@ -177,6 +190,8 @@ pub fn run_decoder_thread(
                                 dec.reset();
                                 if let Some(ref mut resamp) = resampler {
                                     resamp.reset();
+                                    let pitch = atomics.get_f32(&atomics.playback_rate);
+                                    let _ = resamp.set_resample_ratio_relative(pitch as f64, false);
                                 }
                                 fifo_l.clear();
                                 fifo_r.clear();
@@ -214,6 +229,8 @@ pub fn run_decoder_thread(
                                 dec.reset();
                                 if let Some(ref mut resamp) = resampler {
                                     resamp.reset();
+                                    let pitch = atomics.get_f32(&atomics.playback_rate);
+                                    let _ = resamp.set_resample_ratio_relative(pitch as f64, false);
                                 }
                                 fifo_l.clear();
                                 fifo_r.clear();
@@ -257,6 +274,8 @@ pub fn run_decoder_thread(
                             dec.reset();
                             if let Some(ref mut resamp) = resampler {
                                 resamp.reset();
+                                let pitch = atomics.get_f32(&atomics.playback_rate);
+                                let _ = resamp.set_resample_ratio_relative(pitch as f64, false);
                             }
                             fifo_l.clear();
                             fifo_r.clear();
@@ -319,21 +338,23 @@ pub fn run_decoder_thread(
             }
         }
 
-        // 5. If we have finished decoding and the FIFO has leftovers, pad to resampler_chunk_size
-        if file_finished && !fifo_l.is_empty() && resampler.is_some() && fifo_l.len() < resampler_chunk_size {
-            while fifo_l.len() < resampler_chunk_size {
+        // 5. If we have finished decoding and the FIFO has leftovers, pad to chunk_size
+        if file_finished && !fifo_l.is_empty() && fifo_l.len() < chunk_size {
+            while fifo_l.len() < chunk_size {
                 fifo_l.push_back(0.0);
                 fifo_r.push_back(0.0);
             }
         }
 
         // 6. Process resampling and push to ring buffer
+        // FastFixedIn always consumes chunk_size input frames and produces variable output.
+        // We always have a resampler (created on Load) for pitch control.
         if let Some(ref mut resamp) = resampler {
-            let max_out_frames = resamp.output_frames_max();
-            if fifo_l.len() >= resampler_chunk_size && producer.slots() >= 2 * max_out_frames {
-                let mut input_l = Vec::with_capacity(resampler_chunk_size);
-                let mut input_r = Vec::with_capacity(resampler_chunk_size);
-                for _ in 0..resampler_chunk_size {
+            // Check if the ring buffer has enough space for max possible output
+            if fifo_l.len() >= chunk_size && producer.slots() >= 2 * max_output_frames {
+                let mut input_l = Vec::with_capacity(chunk_size);
+                let mut input_r = Vec::with_capacity(chunk_size);
+                for _ in 0..chunk_size {
                     input_l.push(fifo_l.pop_front().unwrap());
                     input_r.push(fifo_r.pop_front().unwrap());
                 }
@@ -353,22 +374,7 @@ pub fn run_decoder_thread(
                         eprintln!("[Decoder {}] Resample error: {:?}", deck_id, e);
                     }
                 }
-            } else if producer.slots() < 2 * max_out_frames {
-                // Ring buffer is full, sleep briefly
-                std::thread::sleep(Duration::from_millis(5));
-            }
-        } else {
-            // Source rate is 48000 (no resampling)
-            if !fifo_l.is_empty() && producer.slots() >= 2 {
-                let max_push = (producer.slots() / 2).min(fifo_l.len());
-                for _ in 0..max_push {
-                    let l = fifo_l.pop_front().unwrap();
-                    let r = fifo_r.pop_front().unwrap();
-                    let _ = producer.push(l);
-                    let _ = producer.push(r);
-                }
-                did_work = true;
-            } else if producer.slots() < 2 {
+            } else if producer.slots() < 2 * max_output_frames {
                 // Ring buffer is full, sleep briefly
                 std::thread::sleep(Duration::from_millis(5));
             }

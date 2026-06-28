@@ -96,6 +96,20 @@ pub fn pause(state: tauri::State<'_, AppState>, deck: String) -> Result<(), Stri
 }
 
 #[tauri::command]
+pub fn set_pitch(state: tauri::State<'_, AppState>, deck: String, pitch: f64) -> Result<(), String> {
+    let (atomics, sender) = match deck.as_str() {
+        "a" => (&state.deck_a, &state.deck_a_sender),
+        "b" => (&state.deck_b, &state.deck_b_sender),
+        _ => return Err("Invalid deck ID".to_string()),
+    };
+    // pitch: 1.0 = normal, <1 = faster (higher pitch), >1 = slower (lower pitch)
+    atomics.set_f32(&atomics.playback_rate, pitch as f32);
+    // Send to decoder thread so the resampler ratio gets updated
+    sender.send(DecoderCommand::SetPitch(pitch)).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn seek(state: tauri::State<'_, AppState>, deck: String, position_secs: f64) -> Result<(), String> {
     let sender = match deck.as_str() {
         "a" => &state.deck_a_sender,
@@ -130,6 +144,18 @@ pub fn set_eq(state: tauri::State<'_, AppState>, deck: String, band: String, val
         "high" => atomics.set_f32(&atomics.eq_high, value_db),
         _ => return Err("Invalid EQ band".to_string()),
     }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_filter(state: tauri::State<'_, AppState>, deck: String, filter_hz: f32) -> Result<(), String> {
+    let atomics = match deck.as_str() {
+        "a" => &state.deck_a,
+        "b" => &state.deck_b,
+        _ => return Err("Invalid deck ID".to_string()),
+    };
+    // >0 = LPF cutoff, <0 = HPF cutoff, 0 = bypass
+    atomics.set_f32(&atomics.filter_freq, filter_hz);
     Ok(())
 }
 

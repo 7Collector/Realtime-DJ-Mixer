@@ -24,6 +24,8 @@ export interface DeckState {
   eq_low: number;
   eq_mid: number;
   eq_high: number;
+  pitch: number;        // 1.0 = normal, <1 = faster, >1 = slower
+  filter_freq: number;  // >0 = LPF cutoff Hz, <0 = HPF cutoff Hz, 0 = bypass
   active_loop: LoopRegion | null;
 }
 

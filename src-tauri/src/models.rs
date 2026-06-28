@@ -31,6 +31,7 @@ pub struct DeckState {
     pub eq_low: f32,           // dB, e.g. -26.0 - 6.0
     pub eq_mid: f32,
     pub eq_high: f32,
+    pub pitch: f32,            // 1.0 = normal, <1 = faster, >1 = slower
     pub active_loop: Option<LoopRegion>,
 }
 

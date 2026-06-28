@@ -89,9 +89,11 @@ pub fn run_mixer_thread(
         let master_volume = mixer_atomics.get_f32(&mixer_atomics.master_volume);
         let cue_source_b = mixer_atomics.cue_source_deck.load(Ordering::Relaxed);
 
-        // 4. Update EQ filters
+        // 4. Update EQ filters + resonant filters
         eq_a.update(eq_low_a, eq_mid_a, eq_high_a);
         eq_b.update(eq_low_b, eq_mid_b, eq_high_b);
+        eq_a.update_filter(deck_a_atomics.get_f32(&deck_a_atomics.filter_freq));
+        eq_b.update_filter(deck_b_atomics.get_f32(&deck_b_atomics.filter_freq));
 
         // 5. Get crossfade gains
         let (xfade_a, xfade_b) = crossfade_gains(crossfader);

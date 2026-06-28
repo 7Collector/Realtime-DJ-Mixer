@@ -65,6 +65,7 @@ pub fn run() {
             commands::set_volume,
             commands::set_eq,
             commands::set_crossfader,
+            commands::set_filter,
             commands::set_master_volume,
             commands::set_cue_source,
             commands::list_audio_devices,
@@ -76,6 +77,7 @@ pub fn run() {
             commands::set_cue_point,
             commands::jump_to_cue,
             commands::clear_cue,
+            commands::set_pitch,
             commands::set_loop,
             commands::clear_loop,
             commands::get_waveform_peaks,
@@ -125,6 +127,8 @@ pub fn run() {
                                 "eq_low": deck_a_emit.get_f32(&deck_a_emit.eq_low),
                                 "eq_mid": deck_a_emit.get_f32(&deck_a_emit.eq_mid),
                                 "eq_high": deck_a_emit.get_f32(&deck_a_emit.eq_high),
+                                "pitch": deck_a_emit.get_f32(&deck_a_emit.playback_rate),
+                                "filter_freq": deck_a_emit.get_f32(&deck_a_emit.filter_freq),
                                 "active_loop": loop_a,
                             },
                             "b": {
@@ -136,6 +140,8 @@ pub fn run() {
                                 "eq_low": deck_b_emit.get_f32(&deck_b_emit.eq_low),
                                 "eq_mid": deck_b_emit.get_f32(&deck_b_emit.eq_mid),
                                 "eq_high": deck_b_emit.get_f32(&deck_b_emit.eq_high),
+                                "pitch": deck_b_emit.get_f32(&deck_b_emit.playback_rate),
+                                "filter_freq": deck_b_emit.get_f32(&deck_b_emit.filter_freq),
                                 "active_loop": loop_b,
                             }
                         },
