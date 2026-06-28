@@ -254,10 +254,13 @@ function WaveformCanvas({ deckId, track, positionSecs, playing, durationSecs, bp
   const [peaks, setPeaks] = useState<number[]>([]);
   const isDragging = useRef(false);
   const lastUpdateRef = useRef({ time: Date.now(), pos: 0 });
+  // Updated by the draw loop on every frame — used by handleInteraction for seek
+  const currentPositionRef = useRef(positionSecs);
 
   // Keep track of latest position telemetry for 60fps interpolation
   useEffect(() => {
     lastUpdateRef.current = { time: Date.now(), pos: positionSecs };
+    currentPositionRef.current = positionSecs;
   }, [positionSecs]);
 
   // Load peaks via tauri command
@@ -305,11 +308,11 @@ function WaveformCanvas({ deckId, track, positionSecs, playing, durationSecs, bp
       // 2. Interpolate elapsed time smoothly between 20Hz telemetries
       const now = Date.now();
       const delta = (now - lastUpdateRef.current.time) / 1000;
-      // playback speed factor is computed or simplified as 1.0 here
       let elapsed = lastUpdateRef.current.pos;
       if (playing) {
         elapsed = Math.min(durationSecs, lastUpdateRef.current.pos + delta);
       }
+      currentPositionRef.current = elapsed;
 
       const visibleDuration = 6.0; // 6 seconds window
       const tMin = elapsed - visibleDuration / 2;
@@ -390,7 +393,14 @@ function WaveformCanvas({ deckId, track, positionSecs, playing, durationSecs, bp
     if (!canvas) return;
     const rect = canvas.getBoundingClientRect();
     const relativeX = (clientX - rect.left) / rect.width;
-    onSeek(relativeX);
+    // Map the click position on the scrolling waveform (±3s visible window)
+    // to the corresponding absolute track position.
+    const elapsed = currentPositionRef.current;
+    const visibleDuration = 6.0;
+    const tMin = elapsed - visibleDuration / 2;
+    const targetSecs = tMin + relativeX * visibleDuration;
+    const clamped = Math.max(0, Math.min(durationSecs, targetSecs));
+    onSeek(clamped / durationSecs);
   };
 
   return (
@@ -502,8 +512,9 @@ export default function App() {
   // Helpers
   const sliderToPitch = (slider: number): number => {
     // slider 0..1, 0.5 = center. Converts to pitch factor for Rust backend.
-    // 1.0 = normal, <1 = faster, >1 = slower
-    const pitchPct = (0.5 - slider) * 2 * 0.10; // ±10% range at slider extremes
+    // 1.0 = normal, <1 = faster (positive %), >1 = slower (negative %)
+    // DJ convention: slider RIGHT/UP = +% (faster), LEFT/DOWN = -% (slower)
+    const pitchPct = (slider - 0.5) * 2 * 0.10; // ±10% range at slider extremes
     return 1.0 / (1.0 + pitchPct);
   };
 
@@ -860,7 +871,7 @@ export default function App() {
             <div className="pitch-slider-area">
               <span className="pitch-label">PITCH</span>
               <div className="pitch-scale">
-                <span>+10</span><span>+8</span><span>+6</span><span>+4</span><span>+2</span><span>0</span><span>-2</span><span>-4</span><span>-6</span><span>-8</span><span>-10</span>
+                <span>-10</span><span>-8</span><span>-6</span><span>-4</span><span>-2</span><span>0</span><span>+2</span><span>+4</span><span>+6</span><span>+8</span><span>+10</span>
               </div>
               <Fader
                 value={deckAKnobs.pitch}
