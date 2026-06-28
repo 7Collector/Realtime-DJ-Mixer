@@ -137,7 +137,6 @@ pub fn run_decoder_thread(
                 DecoderCommand::Play => {
                     println!("[Decoder {}] Play command", deck_id);
                     if file_finished && fifo_l.is_empty() {
-                        // Track finished — restart from beginning
                         println!("[Decoder {}] Track was finished, restarting from beginning", deck_id);
                         if let (Some(reader), Some(dec)) = (&mut format_reader, &mut decoder) {
                             let seek_to = SeekTo::Time {
